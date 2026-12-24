@@ -7,7 +7,7 @@ locals {
 data "aws_caller_identity" "current" {}
 
 module "vpc" {
-  source = "../../modules/vpc"
+  source = "../../modules/vpc" # This will call zenpharma/infra/modules/vpc/main.tf with following params values.
 
   project               = local.project
   env                   = local.env

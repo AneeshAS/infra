@@ -1,5 +1,5 @@
 module "vpc" {
-  source  = "terraform-aws-modules/vpc/aws"
+  source  = "terraform-aws-modules/vpc/aws" # Calling the TF aws vpc module
   version = "~> 6.0"
 
   name = "${var.project}-${var.env}-vpc"
