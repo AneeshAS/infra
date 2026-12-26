@@ -1,0 +1,198 @@
+name: Terraform Infrastructure
+
+# Same-repo PRs and pushes to main run a plan.
+# Set the repository variable TF_AUTO_APPLY to true to apply on pushes to main.
+# Use manual dispatch on main to plan, apply, or destroy the dev environment.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'envs/dev/**'
+      - 'modules/**'
+      - '.github/workflows/terraform.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'envs/dev/**'
+      - 'modules/**'
+      - '.github/workflows/terraform.yml'
+  workflow_dispatch:
+    inputs:
+      action:
+        description: 'Terraform action'
+        required: true
+        default: 'plan'
+        type: choice
+        options: [plan, apply, destroy]
+      confirm_destroy:
+        description: 'Type "destroy" to confirm destruction (required when action=destroy)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+env:
+  TF_VERSION: '1.17.3'
+  AWS_REGION: ap-southeast-2
+  TF_IN_AUTOMATION: 'true'
+
+# All branches and events in this workflow target the same dev state.
+concurrency:
+  group: terraform-dev
+  cancel-in-progress: false
+
+jobs:
+  # ── Plan ──────────────────────────────────────────────────────────────────
+  plan:
+    name: Terraform Plan
+    runs-on: ubuntu-latest
+    if: >-
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.head.repo.full_name == github.repository) ||
+      github.event_name == 'push' ||
+      (github.event_name == 'workflow_dispatch' && inputs.action != 'destroy')
+    outputs:
+      apply_requested: ${{ steps.plan.outputs.apply_requested }}
+    defaults:
+      run:
+        working-directory: envs/dev
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Setup Terraform ${{ env.TF_VERSION }}
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v5
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Terraform Format Check
+        working-directory: .
+        run: terraform fmt -check -recursive
+        continue-on-error: true
+
+      - name: Terraform Init
+        run: terraform init -input=false -no-color
+
+      - name: Terraform Validate
+        run: terraform validate -no-color
+
+      - name: Terraform Plan
+        id: plan
+        env:
+          TF_VAR_db_password: ${{ secrets.DEV_DB_PASSWORD }}
+          TF_VAR_jwt_secret: ${{ secrets.DEV_JWT_SECRET }}
+          TF_VAR_github_org: ${{ github.repository_owner }}
+          APPLY_REQUESTED: >-
+            ${{ github.ref == 'refs/heads/main' &&
+                ((github.event_name == 'push' && vars.TF_AUTO_APPLY == 'true') ||
+                 (github.event_name == 'workflow_dispatch' && inputs.action == 'apply')) }}
+        run: |
+          : "${TF_VAR_db_password:?Set the DEV_DB_PASSWORD repository secret}"
+          : "${TF_VAR_jwt_secret:?Set the DEV_JWT_SECRET repository secret}"
+          plan_args=(-input=false -lock-timeout=5m -no-color)
+          if [[ "$APPLY_REQUESTED" == 'true' ]]; then
+            plan_args+=(-out=tfplan)
+          fi
+          terraform plan "${plan_args[@]}"
+          printf 'apply_requested=%s\n' "$APPLY_REQUESTED" >> "$GITHUB_OUTPUT"
+
+      - name: Upload plan and provider lock file
+        if: steps.plan.outputs.apply_requested == 'true'
+        uses: actions/upload-artifact@v6
+        with:
+          name: tfplan
+          path: |
+            envs/dev/tfplan
+            envs/dev/.terraform.lock.hcl
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  # ── Apply ─────────────────────────────────────────────────────────────────
+  apply:
+    name: Terraform Apply
+    runs-on: ubuntu-latest
+    needs: plan
+    if: needs.plan.outputs.apply_requested == 'true'
+    environment: dev   # GitHub enforces any protection rules configured for this environment.
+    defaults:
+      run:
+        working-directory: envs/dev
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Setup Terraform ${{ env.TF_VERSION }}
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v5
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Download plan and provider lock file
+        uses: actions/download-artifact@v7
+        with:
+          name: tfplan
+          path: envs/dev
+
+      - name: Terraform Init
+        run: terraform init -input=false -lockfile=readonly -no-color
+
+      - name: Terraform Apply
+        run: terraform apply -input=false -lock-timeout=5m -no-color tfplan
+
+  # ── Destroy ───────────────────────────────────────────────────────────────
+  destroy:
+    name: Terraform Destroy
+    runs-on: ubuntu-latest
+    if: |
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      inputs.action == 'destroy' &&
+      inputs.confirm_destroy == 'destroy'
+    environment: dev
+    defaults:
+      run:
+        working-directory: envs/dev
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Setup Terraform ${{ env.TF_VERSION }}
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v5
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Terraform Init
+        run: terraform init -input=false -no-color
+
+      - name: Terraform Destroy
+        env:
+          TF_VAR_db_password: ${{ secrets.DEV_DB_PASSWORD }}
+          TF_VAR_jwt_secret: ${{ secrets.DEV_JWT_SECRET }}
+          TF_VAR_github_org: ${{ github.repository_owner }}
+        run: |
+          : "${TF_VAR_db_password:?Set the DEV_DB_PASSWORD repository secret}"
+          : "${TF_VAR_jwt_secret:?Set the DEV_JWT_SECRET repository secret}"
+          terraform destroy -input=false -lock-timeout=5m -auto-approve -no-color
