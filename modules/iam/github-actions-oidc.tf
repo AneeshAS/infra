@@ -40,11 +40,11 @@ data "aws_iam_policy_document" "github_actions_assume_role" {
 
     condition {
       test = "StringLike"
-      # Here the subject identifies a GitHub repository and branch.
+      # GitHub can include immutable owner and repository IDs in the subject.
       variable = "token.actions.githubusercontent.com:sub"
       values = [
         "repo:${var.github_org}/frontend:ref:refs/heads/main",
-        "repo:${var.github_org}/frontend:ref:refs/heads/develop",
+        coalesce(var.github_frontend_develop_subject, "repo:${var.github_org}/frontend:ref:refs/heads/develop"),
         "repo:${var.github_org}/backend:ref:refs/heads/main",
         "repo:${var.github_org}/backend:ref:refs/heads/develop",
       ]
