@@ -72,6 +72,9 @@ module "iam" {
   oidc_provider_url = module.eks.cluster_oidc_issuer_url
   aws_account_id    = data.aws_caller_identity.current.account_id
   github_org        = var.github_org
+
+  # GitHub includes the account and repository IDs for this fork's DEV builds.
+  github_frontend_develop_subject = var.github_org == "AneeshAS" ? "repo:AneeshAS@10044532/frontend@1507428235:ref:refs/heads/develop" : null
 }
 
 module "secrets_manager" {

@@ -27,3 +27,9 @@ variable "github_org" {
   description = "GitHub organization or username that owns frontend and backend"
   type        = string
 }
+
+variable "github_frontend_develop_subject" {
+  description = "Exact GitHub OIDC subject for frontend develop when the fork uses immutable IDs"
+  type        = string
+  default     = null
+}
