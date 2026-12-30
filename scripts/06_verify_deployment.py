@@ -5,13 +5,14 @@
 # Runs health checks to confirm everything is working:
 #   1. Kubernetes pods  - all Running and Ready
 #   2. ArgoCD apps      - all Synced and Healthy
-#   3. External Secrets - all SecretSynced
+#   3. External Secrets - all Ready
 #   4. Services/Ingress - resources created
 #   5. HTTP endpoints   - health checks via ALB
 #
 # Run from the root of the dpp-assignment3 directory.
 # =============================================================================
 
+import json
 import os
 import subprocess
 import sys
@@ -175,20 +176,28 @@ print()
 run_cmd(["kubectl", "get", "externalsecret", "-n", ENV], ok_fail=True)
 print()
 
-es_out, _ = run_cmd(
-    ["kubectl", "get", "externalsecret", "-n", ENV, "--no-headers"],
+es_out, rc = run_cmd(
+    ["kubectl", "get", "externalsecret", "-n", ENV, "-o", "json"],
     capture=True, ok_fail=True,
 )
-for line in es_out.splitlines():
-    parts = line.split()
-    if len(parts) >= 5:
-        es_name  = parts[0]
-        es_ready = parts[4]
-        if es_ready != "True":
-            fail(f"ExternalSecret '{es_name}' is not Ready (Ready={es_ready})")
+if rc != 0:
+    fail(f"Could not read ExternalSecrets in namespace '{ENV}'.")
+else:
+    external_secrets = json.loads(es_out)["items"]
+    failures_before = ERRORS
+    for secret in external_secrets:
+        name = secret["metadata"]["name"]
+        conditions = secret.get("status", {}).get("conditions", [])
+        ready = next((condition for condition in conditions if condition["type"] == "Ready"), {})
+        status = ready.get("status", "Unknown")
+        reason = ready.get("reason", "NoReadyCondition")
+        if status != "True":
+            fail(f"ExternalSecret '{name}' is not Ready (Ready={status}, reason={reason})")
 
-if ERRORS == 0:
-    log("All ExternalSecrets are synced.")
+    if external_secrets and ERRORS == failures_before:
+        log("All ExternalSecrets are synced.")
+    if not external_secrets:
+        warn(f"No ExternalSecrets found in namespace '{ENV}'.")
 
 # ---------------------------------------------------------------------------
 # Check 4 - Services and Ingress
