@@ -256,6 +256,16 @@ resource "aws_iam_policy" "alb_controller_policy" {
           "elasticloadbalancing:ModifyRule"
         ]
         Resource = "*"
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["elasticloadbalancing:SetRulePriorities"]
+        Resource = "arn:aws:elasticloadbalancing:*:${var.aws_account_id}:listener-rule/app/*/*/*/*"
+        Condition = {
+          StringEquals = {
+            "aws:ResourceTag/elbv2.k8s.aws/cluster" = "${var.project}-${var.env}-cluster"
+          }
+        }
       }
     ]
   })
