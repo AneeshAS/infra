@@ -46,7 +46,7 @@ data "aws_iam_policy_document" "github_actions_assume_role" {
         "repo:${var.github_org}/frontend:ref:refs/heads/main",
         coalesce(var.github_frontend_develop_subject, "repo:${var.github_org}/frontend:ref:refs/heads/develop"),
         "repo:${var.github_org}/backend:ref:refs/heads/main",
-        "repo:${var.github_org}/backend:ref:refs/heads/develop",
+        var.github_org == "AneeshAS" ? "repo:AneeshAS@10044532/backend@1507428897:ref:refs/heads/develop" : "repo:${var.github_org}/backend:ref:refs/heads/develop",
       ]
     }
   }
